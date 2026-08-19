@@ -303,10 +303,10 @@ def _run_command(template: str, event: Event, cfg: Config):
         other_screen = to_screen or from_screen or local or other_default
 
     ctx = {
-        "this": local,
-        "this_name": get_display_name(local, screen_map),
-        "other": other_screen,
-        "other_name": get_display_name(other_screen, screen_map),
+        "local": local,
+        "local_name": get_display_name(local, screen_map),
+        "remote": other_screen,
+        "remote_name": get_display_name(other_screen, screen_map),
         "from": from_screen,
         "to": to_screen,
         "from_name": get_display_name(from_screen, screen_map),
