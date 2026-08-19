@@ -144,6 +144,20 @@ def detect_local_screen_name() -> Optional[str]:
 
     return None
 
+def detect_other_screen_names() -> list[str]:
+    if not SYNERGY_CONF.exists():
+        return []
+    try:
+        text = SYNERGY_CONF.read_text()
+        m = re.search(r'section:\s+screens\s*\n(.+?)^end', text, re.MULTILINE | re.DOTALL)
+        if not m:
+            return []
+        local = detect_local_screen_name() or ""
+        screens = re.findall(r'^\s+(\S+):', m.group(1), re.MULTILINE)
+        return [s for s in screens if s != local]
+    except Exception:
+        return []
+
 def get_display_name(screen_name: str, screens_map: dict[str, str]) -> str:
     return screens_map.get(screen_name, screen_name)
 
@@ -264,12 +278,37 @@ def run_actions(event: Event, cfg: Config, current_role: str, dry_run: bool = Fa
 
 def _run_command(template: str, event: Event, cfg: Config):
     screen_map = cfg.screens or {}
+    local = detect_local_screen_name() or ""
+    others = detect_other_screen_names()
+    other_default = others[0] if others else ""
+    from_screen = event.from_screen or ""
+    to_screen = event.to_screen or ""
+
+    # to_name = destination of the mouse movement
+    # from_name = origin of the mouse movement
+    # entering → mouse arrived here, so destination = local, origin = other
+    # leaving  → mouse went elsewhere, so destination = other, origin = local
+    if not to_screen and event.kind == "entered":
+        to_screen = local
+    elif not to_screen and event.kind == "left":
+        to_screen = other_default
+
+    if not from_screen and event.kind == "entered":
+        from_screen = other_default
+    elif not from_screen and event.kind == "left":
+        from_screen = local
+
+    other_screen = from_screen or to_screen or local or other_default
+
     ctx = {
-        "screen": event.to_screen or event.from_screen or "",
-        "from": event.from_screen or "",
-        "to": event.to_screen or "",
-        "from_name": get_display_name(event.from_screen or "", screen_map),
-        "to_name": get_display_name(event.to_screen or "", screen_map),
+        "local": local,
+        "local_name": get_display_name(local, screen_map),
+        "screen": other_screen,
+        "screen_name": get_display_name(other_screen, screen_map),
+        "from": from_screen,
+        "to": to_screen,
+        "from_name": get_display_name(from_screen, screen_map),
+        "to_name": get_display_name(to_screen, screen_map),
         "kind": event.kind,
         "timestamp": event.timestamp or "",
     }
