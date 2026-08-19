@@ -47,15 +47,18 @@ Then edit `~/.config/synergy-switcher/config.toml` to match your screens and des
 
 ### Template variables
 
-| Variable     | Description |
-|--------------|-------------|
-| `{from}`     | Originating screen ID |
-| `{to}`       | Destination screen ID |
-| `{from_name}`| Friendly name from `[screens]` |
-| `{to_name}`  | Friendly name from `[screens]` |
-| `{screen}`   | The "other" screen |
-| `{kind}`     | Event kind (`entered` / `left` / `role_changed`) |
-| `{timestamp}`| Timestamp from the Synergy log |
+| Variable       | Description |
+|----------------|-------------|
+| `{local}`      | This device's screen ID |
+| `{remote}`     | The other device's screen ID |
+| `{local_name}` | Friendly name of this device (from `[screens]`) |
+| `{remote_name}`| Friendly name of the other device (from `[screens]`) |
+| `{from}`       | Originating screen ID |
+| `{to}`         | Destination screen ID |
+| `{from_name}`  | Friendly name of originating screen |
+| `{to_name}`    | Friendly name of destination screen |
+| `{kind}`       | Event kind (`entered` / `left` / `role_changed`) |
+| `{timestamp}`  | Timestamp from the Synergy log |
 
 ### Optional settings
 
