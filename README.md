@@ -6,6 +6,8 @@ Detects when Synergy focus enters or leaves the local device and fires configura
 
 Tails the Synergy 3 log file (`~/.local/state/Synergy/synergy.log`) and parses screen-switch events. When the mouse/focus enters or leaves this device, it runs whatever commands you've configured.
 
+Synergy-switcher itself does not reach across desktops, it only acts on the device it is running on. To get custom actions on multiple computers, each device must run its own instance of synergy-switcher, with its own synergy-switcher config file.
+
 ## Install
 
 ### Option 1: pipx (recommended) — isolates the package, puts the binary on PATH
@@ -99,7 +101,7 @@ OnEnterExec = """
 
 ## Host/remote role detection
 
-The tool checks every 5 seconds whether this machine is running `synergy-core server` (Host) or `synergy-core client` (Remote). When the role changes, it fires `OnRoleChangeExec`. This lets you configure different behaviour for when you switch roles on the fly, without restarting the watcher.
+The tool checks every 5 seconds whether this machine is running `synergy-core server` (Host aka Primary) or `synergy-core client` (Remote). When the role changes, it fires `OnRoleChangeExec`.
 
 ---
 
