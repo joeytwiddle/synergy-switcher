@@ -65,10 +65,10 @@ class Config:
     role_check_interval: float = 5.0
     OnEnterExec: ActionConfig = field(default_factory=ActionConfig)
     OnLeaveExec: ActionConfig = field(default_factory=ActionConfig)
-    OnEnterHostExec: ActionConfig = field(default_factory=ActionConfig)
-    OnLeaveHostExec: ActionConfig = field(default_factory=ActionConfig)
-    OnEnterRemoteExec: ActionConfig = field(default_factory=ActionConfig)
-    OnLeaveRemoteExec: ActionConfig = field(default_factory=ActionConfig)
+    OnEnterIfPrimaryExec: ActionConfig = field(default_factory=ActionConfig)
+    OnLeaveIfPrimaryExec: ActionConfig = field(default_factory=ActionConfig)
+    OnEnterIfSecondaryExec: ActionConfig = field(default_factory=ActionConfig)
+    OnLeaveIfSecondaryExec: ActionConfig = field(default_factory=ActionConfig)
     OnRoleChangeExec: ActionConfig = field(default_factory=ActionConfig)
     screens: dict[str, str] = field(default_factory=dict)
 
@@ -99,8 +99,8 @@ class Config:
 
         actions = data.get("actions", {})
         for key in ("OnEnterExec", "OnLeaveExec",
-                     "OnEnterHostExec", "OnLeaveHostExec",
-                     "OnEnterRemoteExec", "OnLeaveRemoteExec",
+                     "OnEnterIfPrimaryExec", "OnLeaveIfPrimaryExec",
+                     "OnEnterIfSecondaryExec", "OnLeaveIfSecondaryExec",
                      "OnRoleChangeExec"):
             if key in actions:
                 setattr(cfg, key, ActionConfig.from_dict(actions[key]))
@@ -267,14 +267,14 @@ def run_actions(event: Event, cfg: Config, current_role: str, dry_run: bool = Fa
 
     if current_role == "host":
         if event.kind == "entered":
-            _try_run(cfg.OnEnterHostExec, event, cfg, dry_run)
+            _try_run(cfg.OnEnterIfPrimaryExec, event, cfg, dry_run)
         elif event.kind == "left":
-            _try_run(cfg.OnLeaveHostExec, event, cfg, dry_run)
+            _try_run(cfg.OnLeaveIfPrimaryExec, event, cfg, dry_run)
     elif current_role == "remote":
         if event.kind == "entered":
-            _try_run(cfg.OnEnterRemoteExec, event, cfg, dry_run)
+            _try_run(cfg.OnEnterIfSecondaryExec, event, cfg, dry_run)
         elif event.kind == "left":
-            _try_run(cfg.OnLeaveRemoteExec, event, cfg, dry_run)
+            _try_run(cfg.OnLeaveIfSecondaryExec, event, cfg, dry_run)
 
 def _run_command(template: str, event: Event, cfg: Config):
     screen_map = cfg.screens or {}
@@ -337,8 +337,8 @@ def print_startup_banner(cfg: Config, role: str, local: Optional[str]):
     log.info("  local screen: %s", local)
     log.info("  watching: %s", cfg.log_path)
     for name in ("OnEnterExec", "OnLeaveExec",
-                  "OnEnterHostExec", "OnLeaveHostExec",
-                  "OnEnterRemoteExec", "OnLeaveRemoteExec",
+                  "OnEnterIfPrimaryExec", "OnLeaveIfPrimaryExec",
+                  "OnEnterIfSecondaryExec", "OnLeaveIfSecondaryExec",
                   "OnRoleChangeExec"):
         cmds = getattr(cfg, name, ActionConfig()).commands
         if cmds:
@@ -396,8 +396,8 @@ def main():
                     watcher.seek_to_end()
                     log.info("reloaded config")
                     for name in ("OnEnterExec", "OnLeaveExec",
-                                  "OnEnterHostExec", "OnLeaveHostExec",
-                                  "OnEnterRemoteExec", "OnLeaveRemoteExec",
+                                  "OnEnterIfPrimaryExec", "OnLeaveIfPrimaryExec",
+                                  "OnEnterIfSecondaryExec", "OnLeaveIfSecondaryExec",
                                   "OnRoleChangeExec"):
                         cmds = getattr(cfg, name, ActionConfig()).commands
                         if cmds:

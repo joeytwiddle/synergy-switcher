@@ -31,13 +31,13 @@ OnLeaveExec = [
 # To run multiple commands in sequence, use:
 # OnLeaveExec = "bash -c 'command1 ; command2'",
 
-# Commands to run when entering or leaving, but only if this device is currently the Synergy Host (Primary)
-#OnEnterHostExec   = "xset r rate 250 50"
-#OnLeaveHostExec   = "xset r rate 250 50"
+# Commands to run when entering or leaving, but only if this device is currently the Synergy Primary (Host)
+#OnEnterIfPrimaryExec   = "xset r rate 250 50"
+#OnLeaveIfPrimaryExec   = "xset r rate 250 50"
 
-# Commands to run when entering or leaving, but only if this device is currently a Synergy Remote
-#OnEnterRemoteExec = "xset r rate 1500 50"
-#OnLeaveRemoteExec = "xset r rate 250 50"
+# Commands to run when entering or leaving, but only if this device is currently a Synergy Secondary (Remote)
+#OnEnterIfSecondaryExec = "xset r rate 1500 50"
+#OnLeaveIfSecondaryExec = "xset r rate 250 50"
 
-# Runs when this device switches between Host (Primary) and Remote roles
+# Runs when this device switches between Primary (Host) and Secondary (Remote) roles
 OnRoleChangeExec = "notify-send 'Synergy' 'Role changed: {from} -> {to}'"
