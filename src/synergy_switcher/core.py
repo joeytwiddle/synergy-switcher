@@ -243,17 +243,24 @@ class LogWatcher:
 
 # --- Action execution ---
 
-ACTION_HANDLERS: dict[str, callable] = {}
+from dataclasses import dataclass
 
-def register_action_handler(action_type: str, handler: callable):
-    ACTION_HANDLERS[action_type] = handler
+@dataclass
+class QueuedCommand:
+    template: str
+    event: Event
+    cfg: Config
+    dry_run: bool
+
+# Queue for synchronous command execution
+_command_queue: list[QueuedCommand] = []
 
 def _try_run(action_cfg: ActionConfig, event: Event, cfg: Config, dry_run: bool):
     for cmd in action_cfg.commands:
         if dry_run:
             log.info("[DRY-RUN] would run: %s", cmd)
         else:
-            _run_command(cmd, event, cfg)
+            _command_queue.append(QueuedCommand(cmd, event, cfg, dry_run))
 
 def run_actions(event: Event, cfg: Config, current_role: str, dry_run: bool = False):
     action_map = {
@@ -275,6 +282,11 @@ def run_actions(event: Event, cfg: Config, current_role: str, dry_run: bool = Fa
             _try_run(cfg.OnEnterIfSecondaryExec, event, cfg, dry_run)
         elif event.kind == "left":
             _try_run(cfg.OnLeaveIfSecondaryExec, event, cfg, dry_run)
+
+def _process_command_queue():
+    while _command_queue:
+        qc = _command_queue.pop(0)
+        _run_command(qc.template, qc.event, qc.cfg)
 
 def _run_command(template: str, event: Event, cfg: Config):
     screen_map = cfg.screens or {}
@@ -317,11 +329,9 @@ def _run_command(template: str, event: Event, cfg: Config):
     try:
         cmd_str = template.format(**ctx)
         log.info("running: %s", cmd_str)
-        subprocess.Popen(shlex.split(cmd_str), start_new_session=True)
+        subprocess.run(shlex.split(cmd_str), check=True)
     except Exception as e:
         log.error("failed to run command: %s", e)
-
-register_action_handler("command", _run_command)
 
 # --- Main ---
 
@@ -415,6 +425,8 @@ def main():
                 parts.append(f"to={get_display_name(event.to_screen, screen_map)}")
             log.info(" ".join(parts))
             run_actions(event, cfg, current_role, dry_run=args.dry_run)
+
+        _process_command_queue()
 
         if now - last_role_check >= cfg.role_check_interval:
             last_role_check = now
