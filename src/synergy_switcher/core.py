@@ -243,24 +243,25 @@ class LogWatcher:
 
 # --- Action execution ---
 
-from dataclasses import dataclass
-
 @dataclass
-class QueuedCommand:
-    template: str
+class QueuedEvent:
     event: Event
     cfg: Config
+    current_role: str
     dry_run: bool
 
-# Queue for synchronous command execution
-_command_queue: list[QueuedCommand] = []
+# Queue for synchronous event processing
+_event_queue: list[QueuedEvent] = []
+
+# Queue for synchronous event processing
+_event_queue: list[QueuedEvent] = []
 
 def _try_run(action_cfg: ActionConfig, event: Event, cfg: Config, dry_run: bool):
     for cmd in action_cfg.commands:
         if dry_run:
             log.info("[DRY-RUN] would run: %s", cmd)
         else:
-            _command_queue.append(QueuedCommand(cmd, event, cfg, dry_run))
+            _run_command(cmd, event, cfg)
 
 def run_actions(event: Event, cfg: Config, current_role: str, dry_run: bool = False):
     action_map = {
@@ -283,10 +284,20 @@ def run_actions(event: Event, cfg: Config, current_role: str, dry_run: bool = Fa
         elif event.kind == "left":
             _try_run(cfg.OnLeaveIfSecondaryExec, event, cfg, dry_run)
 
-def _process_command_queue():
-    while _command_queue:
-        qc = _command_queue.pop(0)
-        _run_command(qc.template, qc.event, qc.cfg)
+def _process_event_queue():
+    while _event_queue:
+        qe = _event_queue.pop(0)
+        _handle_event(qe.event, qe.cfg, qe.current_role, qe.dry_run)
+
+def _handle_event(event: Event, cfg: Config, current_role: str, dry_run: bool):
+    screen_map = cfg.screens or {}
+    parts = [f"event: {event.kind}"]
+    if event.from_screen:
+        parts.append(f"from={get_display_name(event.from_screen, screen_map)}")
+    if event.to_screen:
+        parts.append(f"to={get_display_name(event.to_screen, screen_map)}")
+    log.info(" ".join(parts))
+    run_actions(event, cfg, current_role, dry_run)
 
 def _run_command(template: str, event: Event, cfg: Config):
     screen_map = cfg.screens or {}
@@ -329,7 +340,7 @@ def _run_command(template: str, event: Event, cfg: Config):
     try:
         cmd_str = template.format(**ctx)
         log.info("running: %s", cmd_str)
-        subprocess.run(shlex.split(cmd_str), check=True)
+        subprocess.Popen(shlex.split(cmd_str), start_new_session=True)
     except Exception as e:
         log.error("failed to run command: %s", e)
 
@@ -417,16 +428,9 @@ def main():
 
         events = watcher.read_new_events()
         for event in events:
-            screen_map = cfg.screens or {}
-            parts = [f"event: {event.kind}"]
-            if event.from_screen:
-                parts.append(f"from={get_display_name(event.from_screen, screen_map)}")
-            if event.to_screen:
-                parts.append(f"to={get_display_name(event.to_screen, screen_map)}")
-            log.info(" ".join(parts))
-            run_actions(event, cfg, current_role, dry_run=args.dry_run)
+            _event_queue.append(QueuedEvent(event, cfg, current_role, args.dry_run))
 
-        _process_command_queue()
+        _process_event_queue()
 
         if now - last_role_check >= cfg.role_check_interval:
             last_role_check = now
@@ -436,10 +440,11 @@ def main():
                 old_role = current_role
                 current_role = new_role
                 event = Event(kind="role_changed", from_screen=old_role, to_screen=new_role)
-                run_actions(event, cfg, current_role, dry_run=args.dry_run)
+                _event_queue.append(QueuedEvent(event, cfg, current_role, args.dry_run))
 
         time.sleep(cfg.poll_interval)
 
+    _process_event_queue()
     log.info("goodbye")
 
 
