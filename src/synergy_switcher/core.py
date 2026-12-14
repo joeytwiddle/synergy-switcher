@@ -1,6 +1,7 @@
 import os
 import re
 import sys
+import json
 import time
 import signal
 import tomllib
@@ -8,13 +9,14 @@ import logging
 import argparse
 import subprocess
 import shlex
+import urllib.request
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Optional
 
 log = logging.getLogger("synergy-switcher")
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 # --- Default paths ---
 
@@ -25,9 +27,21 @@ CONFIG_FILE = XDG_CONFIG_HOME / "synergy-switcher" / "config.toml"
 
 SYNERGY_STATE_DIR = XDG_STATE_HOME / "Synergy"
 SYNERGY_CONFIG_DIR = XDG_CONFIG_HOME / "Synergy"
-SYNERGY_LOG = SYNERGY_STATE_DIR / "synergy.log"
+SYNERGY_JSONL = SYNERGY_STATE_DIR / "synergy.jsonl"
+SYNERGY_TEXT_LOG = SYNERGY_STATE_DIR / "synergy.log"
 SYNERGY_LOCAL_JSON = SYNERGY_CONFIG_DIR / "local.json"
 SYNERGY_CONF = SYNERGY_CONFIG_DIR / "synergy.conf"
+SYNERGY_CORE_CONF = SYNERGY_CONFIG_DIR / "synergy-core.conf"
+
+DEFAULT_API_URL = "http://127.0.0.1:24803/v1"
+
+def default_log_path() -> Path:
+    """Synergy 3.9+ writes JSON Lines; older versions wrote a plain-text log."""
+    if SYNERGY_JSONL.exists():
+        return SYNERGY_JSONL
+    if SYNERGY_TEXT_LOG.exists():
+        return SYNERGY_TEXT_LOG
+    return SYNERGY_JSONL
 
 # --- Event ---
 
@@ -60,9 +74,11 @@ class ActionConfig:
 
 @dataclass
 class Config:
-    log_path: Path = SYNERGY_LOG
+    log_path: Path = field(default_factory=default_log_path)
     poll_interval: float = 0.5
     role_check_interval: float = 5.0
+    role_methods: list[str] = field(default_factory=lambda: ["ps", "api"])
+    api_url: str = DEFAULT_API_URL
     OnEnterExec: ActionConfig = field(default_factory=ActionConfig)
     OnLeaveExec: ActionConfig = field(default_factory=ActionConfig)
     OnEnterIfPrimaryExec: ActionConfig = field(default_factory=ActionConfig)
@@ -94,6 +110,13 @@ class Config:
             cfg.poll_interval = float(data["poll_interval"])
         if "role_check_interval" in data:
             cfg.role_check_interval = float(data["role_check_interval"])
+        if "role_methods" in data:
+            if isinstance(data["role_methods"], str):
+                cfg.role_methods = [data["role_methods"]]
+            else:
+                cfg.role_methods = [str(m) for m in data["role_methods"]]
+        if "api_url" in data:
+            cfg.api_url = str(data["api_url"])
         if "screens" in data:
             cfg.screens = data["screens"]
 
@@ -109,7 +132,25 @@ class Config:
 
 # --- Synergy environment ---
 
-def detect_synergy_role() -> str:
+def detect_synergy_role(methods: list[str], api_url: str) -> str:
+    for method in methods:
+        if method == "ps":
+            role = _role_from_ps()
+        elif method == "api":
+            role = _role_from_api(api_url)
+        else:
+            log.warning("unknown role detection method: %s", method)
+            continue
+
+        if role != "unknown":
+            log.debug("role %s detected via %s", role, method)
+            return role
+
+        log.debug("role detection via %s failed", method)
+
+    return "unknown"
+
+def _role_from_ps() -> str:
     try:
         result = subprocess.run(["ps", "aux"], capture_output=True, text=True, timeout=5)
         for line in result.stdout.splitlines():
@@ -123,7 +164,27 @@ def detect_synergy_role() -> str:
         pass
     return "unknown"
 
+def _role_from_api(api_url: str) -> str:
+    try:
+        url = api_url.rstrip("/") + "/settings"
+        with urllib.request.urlopen(url, timeout=1.5) as resp:
+            data = json.loads(resp.read().decode())
+        is_server = data["data"]["customConfig"]["isServer"]
+        return "host" if is_server else "remote"
+    except Exception:
+        return "unknown"
+
 def detect_local_screen_name() -> Optional[str]:
+    # Synergy 3.9+ stores it here; the --name flag is gone from the core process
+    if SYNERGY_CORE_CONF.exists():
+        try:
+            text = SYNERGY_CORE_CONF.read_text()
+            m = re.search(r'^\s*computerName\s*=\s*(\S+)', text, re.MULTILINE)
+            if m:
+                return m.group(1)
+        except Exception:
+            pass
+
     try:
         result = subprocess.run(["ps", "aux"], capture_output=True, text=True, timeout=5)
         for line in result.stdout.splitlines():
@@ -168,18 +229,7 @@ ENTER_RE = re.compile(r'entering screen')
 LEAVE_RE = re.compile(r'leaving screen')
 TIMESTAMP_RE = re.compile(r'\[([^\]]+)\]')
 
-def parse_log_line(line: str) -> Optional[Event]:
-    if " - " not in line:
-        return None
-
-    ts_match = TIMESTAMP_RE.search(line)
-    timestamp = ts_match.group(1) if ts_match else None
-
-    parts = line.split(" - ", 2)
-    if len(parts) < 3:
-        return None
-    msg = parts[2]
-
+def _event_from_msg(msg: str, timestamp: Optional[str]) -> Optional[Event]:
     m = SWITCH_RE.search(msg)
     if m:
         return Event(kind="switched", from_screen=m.group(1), to_screen=m.group(2), timestamp=timestamp)
@@ -192,6 +242,36 @@ def parse_log_line(line: str) -> Optional[Event]:
 
     return None
 
+def parse_text_line(line: str) -> Optional[Event]:
+    """Parse a line from the pre-3.9 plain-text log."""
+    if " - " not in line:
+        return None
+
+    ts_match = TIMESTAMP_RE.search(line)
+    timestamp = ts_match.group(1) if ts_match else None
+
+    parts = line.split(" - ", 2)
+    if len(parts) < 3:
+        return None
+
+    return _event_from_msg(parts[2], timestamp)
+
+def parse_jsonl_line(line: str) -> Optional[Event]:
+    """Parse a line from the 3.9+ JSON Lines log, ignoring non-core sources."""
+    line = line.strip()
+    if not line:
+        return None
+
+    try:
+        record = json.loads(line)
+    except Exception:
+        return None
+
+    if record.get("source") != "core":
+        return None
+
+    return _event_from_msg(record.get("msg") or "", record.get("ts"))
+
 # --- Log watcher ---
 
 class LogWatcher:
@@ -199,33 +279,51 @@ class LogWatcher:
         self.path = path
         self.local_screen = local_screen
         self._pos = 0
+        self._ino: Optional[int] = None
         self._pending_switch: Optional[tuple[str, str]] = None
+        self._parse = parse_jsonl_line if path.suffix == ".jsonl" else parse_text_line
 
     def seek_to_end(self):
         if self.path.exists():
-            self._pos = self.path.stat().st_size
+            st = self.path.stat()
+            self._pos = st.st_size
+            self._ino = st.st_ino
 
     def read_new_events(self) -> list[Event]:
-        if not self.path.exists():
+        try:
+            st = self.path.stat()
+        except OSError:
             return []
 
-        current_size = self.path.stat().st_size
+        if self._ino is None:
+            self._ino = st.st_ino
 
-        if current_size < self._pos:
+        # Rotation: new file, so pick up from its end rather than replaying it
+        if st.st_ino != self._ino:
+            log.info("log rotated, resuming at end of %s", self.path)
+            self._pos = st.st_size
+            self._ino = st.st_ino
+            self._pending_switch = None
+            return []
+
+        if st.st_size < self._pos:
             self._pos = 0
 
-        if current_size <= self._pos:
-            self._pos = current_size
+        if st.st_size <= self._pos:
+            self._pos = st.st_size
             return []
 
-        with open(self.path, "r") as f:
-            f.seek(self._pos)
-            new_data = f.read()
-            self._pos = f.tell()
+        try:
+            with open(self.path, "r") as f:
+                f.seek(self._pos)
+                new_data = f.read()
+                self._pos = f.tell()
+        except OSError:
+            return []
 
         events = []
         for line in new_data.splitlines():
-            raw = parse_log_line(line)
+            raw = self._parse(line)
             if not raw:
                 continue
 
@@ -253,15 +351,13 @@ class QueuedEvent:
 # Queue for synchronous event processing
 _event_queue: list[QueuedEvent] = []
 
-# Queue for synchronous event processing
-_event_queue: list[QueuedEvent] = []
-
 def _try_run(action_cfg: ActionConfig, event: Event, cfg: Config, dry_run: bool):
     for cmd in action_cfg.commands:
+        cmd_str = _render_command(cmd, event, cfg)
         if dry_run:
-            log.info("[DRY-RUN] would run: %s", cmd)
+            log.info("[DRY-RUN] would run: %s", cmd_str)
         else:
-            _run_command(cmd, event, cfg)
+            _run_command(cmd_str)
 
 def run_actions(event: Event, cfg: Config, current_role: str, dry_run: bool = False):
     action_map = {
@@ -299,7 +395,7 @@ def _handle_event(event: Event, cfg: Config, current_role: str, dry_run: bool):
     log.info(" ".join(parts))
     run_actions(event, cfg, current_role, dry_run)
 
-def _run_command(template: str, event: Event, cfg: Config):
+def _render_command(template: str, event: Event, cfg: Config) -> str:
     screen_map = cfg.screens or {}
     local = detect_local_screen_name() or ""
     others = detect_other_screen_names()
@@ -337,8 +433,17 @@ def _run_command(template: str, event: Event, cfg: Config):
         "kind": event.kind,
         "timestamp": event.timestamp or "",
     }
+
     try:
-        cmd_str = template.format(**ctx)
+        return template.format(**ctx)
+    except Exception as e:
+        log.error("failed to expand template %r: %s", template, e)
+        return ""
+
+def _run_command(cmd_str: str):
+    if not cmd_str:
+        return
+    try:
         log.info("running: %s", cmd_str)
         subprocess.Popen(shlex.split(cmd_str), start_new_session=True)
     except Exception as e:
@@ -372,6 +477,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--verbose", "-v", action="store_true", help="Enable debug logging")
     p.add_argument("--watch", "-w", action="store_true",
                    help="Watch config file for changes and hot-reload")
+    p.add_argument("--log-path", type=Path,
+                   help="Synergy log file to watch (.jsonl or .log); overrides config")
     return p.parse_args(argv)
 
 def main():
@@ -389,8 +496,10 @@ def main():
     signal.signal(signal.SIGTERM, _signal_handler)
 
     cfg = Config.load()
+    if args.log_path:
+        cfg.log_path = args.log_path.expanduser()
     local_screen = detect_local_screen_name()
-    current_role = detect_synergy_role()
+    current_role = detect_synergy_role(cfg.role_methods, cfg.api_url)
     watcher = LogWatcher(cfg.log_path, local_screen)
     watcher.seek_to_end()
 
@@ -434,7 +543,7 @@ def main():
 
         if now - last_role_check >= cfg.role_check_interval:
             last_role_check = now
-            new_role = detect_synergy_role()
+            new_role = detect_synergy_role(cfg.role_methods, cfg.api_url)
             if new_role != current_role:
                 log.info("role changed: %s -> %s", current_role, new_role)
                 old_role = current_role

@@ -2,14 +2,22 @@
 
 # Copy this file to ~/.config/synergy-switcher/config.toml and then edit it
 
-# Path to the Synergy log file (default: ~/.local/state/Synergy/synergy.log)
-#log_path = "~/.local/state/Synergy/synergy.log"
+# Path to the Synergy log file (default: auto-detected)
+# Synergy 3.9+ writes JSON Lines to synergy.jsonl; older versions wrote synergy.log
+#log_path = "~/.local/state/Synergy/synergy.jsonl"
 
 # How often to poll the log file in seconds (default: 0.5)
 #poll_interval = 0.5
 
 # How often to check for host/remote role changes in seconds (default: 5.0)
 #role_check_interval = 5.0
+
+# How to detect whether this device is Primary or Secondary, tried in order
+# until one succeeds. Available: "ps" (inspect the core process), "api" (query the synergy service).
+#role_methods = ["ps", "api"]
+
+# Base URL of the Synergy service API, used by the "api" role method
+#api_url = "http://127.0.0.1:24803/v1"
 
 # Friendly names for synergy screen IDs (optional)
 [screens]

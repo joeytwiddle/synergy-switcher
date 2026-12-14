@@ -1,5 +1,5 @@
 """Quick test for synergy log parsing."""
-from src.synergy_switcher.core import parse_log_line, Event
+from src.synergy_switcher.core import parse_text_line, Event
 
 def test():
     cases = [
@@ -30,7 +30,7 @@ def test():
     ]
 
     for line, expected in cases:
-        result = parse_log_line(line)
+        result = parse_text_line(line)
         if expected is None:
             assert result is None, f"expected None, got {result}"
         else:

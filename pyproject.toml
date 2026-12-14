@@ -1,6 +1,6 @@
 [project]
 name = "synergy-switcher"
-version = "0.1.0"
+version = "0.2.0"
 description = "Detects Synergy screen focus changes and fires configurable actions"
 requires-python = ">=3.11"
 

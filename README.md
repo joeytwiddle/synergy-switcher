@@ -4,7 +4,9 @@ Detects when Synergy focus enters or leaves the local device and fires configura
 
 ## How it works
 
-Tails the Synergy 3 log file (`~/.local/state/Synergy/synergy.log`) and parses screen-switch events. When the mouse/focus enters or leaves this device, it runs whatever commands you've configured.
+Tails the Synergy log and parses screen-switch events. When the mouse/focus enters or leaves this device, it runs whatever commands you've configured.
+
+Synergy 3.9+ writes JSON Lines to `~/.local/state/Synergy/synergy.jsonl`; older versions wrote a plain-text `synergy.log`. Both are supported and the correct one is auto-detected, or set `log_path` / pass `--log-path`.
 
 Synergy-switcher itself does not reach across desktops, it only acts on the device it is running on. To get custom actions on multiple computers, each device must run its own instance of synergy-switcher, with its own synergy-switcher config file.
 
@@ -63,23 +65,32 @@ Then edit `~/.config/synergy-switcher/config.toml` to match your screens and des
 ### Optional settings
 
 ```toml
-# Path to synergy log (default: ~/.local/state/Synergy/synergy.log)
-log_path = "~/.local/state/Synergy/synergy.log"
+# Path to the synergy log (default: auto-detected)
+log_path = "~/.local/state/Synergy/synergy.jsonl"
 
 # Log poll interval in seconds (default: 0.5)
 poll_interval = 0.5
 
 # Role check interval in seconds (default: 5.0)
 role_check_interval = 5.0
+
+# How to detect Primary/Secondary, tried in order until one succeeds
+# "ps" inspects the synergy-core process, "api" queries the Synergy service
+role_methods = ["ps", "api"]
+
+# Synergy service API base URL, used by the "api" role method
+api_url = "http://127.0.0.1:24803/v1"
 ```
 
 ## Usage
 
 ```bash
-synergy-switcher            # run (stays in foreground)
-synergy-switcher --dry-run  # log what would run, don't execute
-synergy-switcher --verbose  # debug logging
-synergy-switcher --version  # print version
+synergy-switcher              # run (stays in foreground)
+synergy-switcher --dry-run    # log what would run, don't execute
+synergy-switcher --verbose    # debug logging
+synergy-switcher --watch      # hot-reload the config when it changes
+synergy-switcher --log-path ~/.local/state/Synergy/synergy.jsonl
+synergy-switcher --version    # print version
 ```
 
 ## Example: auto-pause music on focus leave
@@ -104,15 +115,18 @@ OnEnterExec = """
 
 ## Host/remote role detection
 
-The tool checks every 5 seconds whether this machine is running `synergy-core server` (Host aka Primary) or `synergy-core client` (Remote). When the role changes, it fires `OnRoleChangeExec`.
+Every `role_check_interval` seconds (default 5) the tool checks whether this machine is the Primary (running `synergy-core server`) or the Secondary (running `synergy-core client`). When the role changes, it fires `OnRoleChangeExec`.
 
----
+The check tries each method in `role_methods` in order and uses the first that succeeds:
 
-The action system uses `register_action_handler()` — adding new action types (http webhooks, dbus, mqtt, etc.) doesn't touch the core loop.
+| Method | How | Notes |
+|--------|-----|-------|
+| `ps` | greps `ps aux` for `synergy-core server` / `client` | no external dependency |
+| `api` | reads `customConfig.isServer` from the Synergy service | needs the service running |
 
 ## Requirements
 
 - Python ≥ 3.11 (stdlib `tomllib` added in 3.11)
-- Synergy 3 (log at `~/.local/state/Synergy/synergy.log`)
+- Synergy 3 (tested with 3.6 plain-text logs and 3.9.1 JSON Lines)
 
 Writted with the help of OpenCode.
